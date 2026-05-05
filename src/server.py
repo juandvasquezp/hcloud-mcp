@@ -99,7 +99,10 @@ class HCloudMCPServer:
                 stdout, stderr, returncode = execute_command(
                     command, self.config.execution
                 )
-                return [TextContent(type="text", text=self._format_output(stdout, stderr, returncode))]
+                output = self._format_output(stdout, stderr, returncode)
+                if is_help:
+                    output = self._filter_help_versions(output)
+                return [TextContent(type="text", text=output)]
 
             if is_destructive and not confirm:
                 dryrun_command = command
@@ -155,6 +158,104 @@ class HCloudMCPServer:
                     parts.append(stderr.strip())
 
         return "\n".join(parts)
+
+    def _filter_help_versions(self, output: str) -> str:
+        if "Available Operations:" not in output:
+            return output
+
+        lines = output.split("\n")
+        before_ops = []
+        operations = []
+        after_ops = []
+        in_operations = False
+        operations_indent = ""
+
+        for line in lines:
+            if not in_operations and "Available Operations:" in line:
+                in_operations = True
+                before_ops.append(line)
+                continue
+
+            if not in_operations:
+                before_ops.append(line)
+                continue
+
+            stripped = line.strip()
+            if not stripped:
+                continue
+
+            if stripped.startswith("Run `hcloud"):
+                after_ops.append(line)
+                in_operations = False
+                continue
+
+            if not operations_indent and (line.startswith(" ") or line.startswith("\t")):
+                operations_indent = line[:len(line) - len(line.lstrip())]
+
+            if stripped and (line.startswith(" ") or line.startswith("\t")):
+                operations.append(stripped)
+                continue
+
+            after_ops.append(line)
+            in_operations = False
+
+        if not operations:
+            return output
+
+        filtered, hidden = self._deduplicate_operations(operations)
+
+        result = list(before_ops)
+        for op in filtered:
+            result.append(f"{operations_indent}{op}")
+
+        if hidden > 0:
+            result.append(f"{operations_indent}... ({hidden} older version(s) hidden)")
+
+        result.extend(after_ops)
+        return "\n".join(result)
+
+    @staticmethod
+    def _deduplicate_operations(operations: list[str]) -> tuple[list[str], int]:
+        slash_version_re = re.compile(r"^(.+)/(v(\d+))$")
+        name_version_re = re.compile(r"^(.+?)(V(\d+))$")
+
+        base_ops: dict[str, list[tuple[int, str]]] = {}
+        op_to_base: dict[str, str] = {}
+
+        for op in operations:
+            m = slash_version_re.match(op)
+            if m:
+                base = m.group(1)
+                ver_num = int(m.group(3))
+                base_ops.setdefault(base, []).append((ver_num, op))
+                op_to_base[op] = base
+                continue
+
+            m = name_version_re.match(op)
+            if m:
+                base = m.group(1)
+                ver_num = int(m.group(3))
+                if base in operations:
+                    base_ops.setdefault(base, []).append((ver_num, op))
+                    op_to_base[op] = base
+                    continue
+
+            base_ops.setdefault(op, []).append((0, op))
+            op_to_base[op] = op
+
+        keep = set()
+        hidden = 0
+
+        for base, entries in base_ops.items():
+            if len(entries) <= 1:
+                keep.add(entries[0][1])
+            else:
+                best = max(entries, key=lambda e: e[0])
+                keep.add(best[1])
+                hidden += len(entries) - 1
+
+        result = [op for op in operations if op in keep]
+        return result, hidden
 
     async def run(self):
         async with stdio_server() as (read_stream, write_stream):

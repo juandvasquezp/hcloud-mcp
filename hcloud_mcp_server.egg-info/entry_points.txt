@@ -1,2 +1,0 @@
-[console_scripts]
-hcloud-mcp = src.server:main
