@@ -12,6 +12,16 @@ TOOLS: list[ToolDefinition] = [
         build_command=lambda p: build_hcloud_command("CES", "ListAlarms", p),
     ),
     ToolDefinition(
+        name="hcloud_list_alarm_rules",
+        description="List CES alarm rules (v2 API, more complete)",
+        params={
+            "region": {"type": "string", "description": "Region"},
+            "limit": {"type": "integer", "description": "Max results"},
+        },
+        required=["region"],
+        build_command=lambda p: build_hcloud_command("CES", "ListAlarmRules", p),
+    ),
+    ToolDefinition(
         name="hcloud_list_metrics",
         description="List CES (Cloud Eye) metrics",
         params={

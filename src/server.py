@@ -72,12 +72,12 @@ class HCloudMCPServer:
             name="hcloud-mcp-server",
             version="0.3.0",
             instructions=(
-                "Huawei Cloud CLI MCP Server. "
-                "Use structured tools (hcloud_list_servers, hcloud_list_vpcs, hcloud_obs_ls, etc.) "
-                "for common operations with typed parameters. "
-                "Use the hcloud_cli tool for any operation not covered by structured tools or unexpected bugs with common tools. "
-                "For OBS, use hcloud_obs_ls, hcloud_obs_cp, hcloud_obs_rm, etc. "
-                "or the generic hcloud_cli with `obs help` to discover commands."
+                "Huawei Cloud MCP Server. "
+                "Use structured read-only tools (hcloud_list_servers, hcloud_list_vpcs, hcloud_list_flavors, "
+                "hcloud_list_images, hcloud_obs_ls, etc.) for infrastructure discovery and planning. "
+                "Use the hcloud_cli tool for any write operation or operations not covered by structured tools. "
+                "For OBS, use hcloud_obs_ls, hcloud_obs_stat, hcloud_obs_cat for read access, "
+                "or the generic hcloud_cli for write operations."
             ),
         )
         self._register_handlers()
@@ -117,39 +117,13 @@ class HCloudMCPServer:
 
     async def _handle_structured_tool(self, name: str, arguments: dict[str, Any]) -> list[TextContent]:
         tool_def = self.tool_map[name]
-        confirm = arguments.get("confirm", False)
-        build_args = {k: v for k, v in arguments.items() if k != "confirm"}
-        command = tool_def.build(build_args)
-
-        if tool_def.is_obs:
-            if not tool_def.is_destructive:
-                stdout, stderr, returncode = execute_command(
-                    command, self.config.execution
-                )
-                output = self._format_output(stdout, stderr, returncode, is_obs=True)
-                return [TextContent(type="text", text=output)]
-            return self._execute_obs_command(command, confirm, tool_def.obs_supports_dryrun)
-
-        if tool_def.is_destructive and not confirm:
-            dryrun_command = command
-            if "--dryrun" not in dryrun_command:
-                dryrun_command = f"{dryrun_command} --dryrun"
-            stdout, stderr, returncode = execute_command(
-                dryrun_command, self.config.execution
-            )
-            output = self._format_output(stdout, stderr, returncode, is_obs=False)
-            return [TextContent(type="text", text=(
-                f"⚠️ DRY RUN — no changes made.\n"
-                f"This is a destructive operation. Set confirm=true to execute for real.\n\n"
-                f"{output}"
-            ))]
+        command = tool_def.build(arguments)
+        is_obs = tool_def.is_obs
 
         stdout, stderr, returncode = execute_command(
             command, self.config.execution
         )
-        output = self._format_output(stdout, stderr, returncode, is_obs=False)
-        if tool_def.is_destructive:
-            output = f"✅ Executed (confirmed destructive operation):\n\n{output}"
+        output = self._format_output(stdout, stderr, returncode, is_obs=is_obs)
         return [TextContent(type="text", text=output)]
 
     async def _handle_cli_tool(self, arguments: dict[str, Any]) -> list[TextContent]:

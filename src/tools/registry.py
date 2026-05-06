@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import re
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
@@ -14,9 +13,7 @@ class ToolDefinition:
     params: dict[str, dict[str, Any]]
     build_command: Callable[[dict[str, Any]], str]
     required: list[str] = field(default_factory=list)
-    is_destructive: bool = False
     is_obs: bool = False
-    obs_supports_dryrun: bool = False
 
     def to_mcp_tool(self) -> Tool:
         properties: dict[str, Any] = {}
@@ -51,25 +48,16 @@ def build_hcloud_command(
     operation: str,
     args: dict[str, Any],
     param_mapping: dict[str, str] | None = None,
-    fixed_args: dict[str, str] | None = None,
-    extra_region_body: bool = False,
 ) -> str:
     parts = [service, operation]
 
-    if fixed_args:
-        for k, v in fixed_args.items():
-            parts.append(f"--{k}={v}")
-
     mapping = param_mapping or {}
-
-    region_value = None
 
     for key, value in args.items():
         if value is None:
             continue
 
         if key == "region":
-            region_value = str(value)
             parts.append(f"--cli-region={value}")
             continue
 
@@ -78,20 +66,9 @@ def build_hcloud_command(
         if isinstance(value, bool):
             parts.append(f"{cli_key}={'true' if value else 'false'}")
         elif isinstance(value, list):
-            if "[N]" in cli_key:
-                for i, v in enumerate(value, 1):
-                    parts.append(f"{cli_key.replace('[N]', str(i))}={v}")
-            elif cli_key.endswith(".1"):
-                base = cli_key[:-1]
-                for i, v in enumerate(value, 1):
-                    parts.append(f"{base}{i}={v}")
-            else:
-                parts.append(f"{cli_key}={','.join(str(v) for v in value)}")
+            parts.append(f"{cli_key}={','.join(str(v) for v in value)}")
         else:
             parts.append(f"{cli_key}={value}")
-
-    if extra_region_body and region_value:
-        parts.append(f"--region={region_value}")
 
     return " ".join(parts)
 
@@ -124,6 +101,11 @@ def collect_all_tools() -> list[ToolDefinition]:
     from .dns import TOOLS as dns_tools
     from .kms import TOOLS as kms_tools
     from .ces import TOOLS as ces_tools
+    from .ims import TOOLS as ims_tools
+    from .nat import TOOLS as nat_tools
+    from .dcs import TOOLS as dcs_tools
+    from .dds import TOOLS as dds_tools
+    from .smn import TOOLS as smn_tools
 
     all_tools: list[ToolDefinition] = []
     all_tools.extend(ecs_tools)
@@ -139,4 +121,9 @@ def collect_all_tools() -> list[ToolDefinition]:
     all_tools.extend(dns_tools)
     all_tools.extend(kms_tools)
     all_tools.extend(ces_tools)
+    all_tools.extend(ims_tools)
+    all_tools.extend(nat_tools)
+    all_tools.extend(dcs_tools)
+    all_tools.extend(dds_tools)
+    all_tools.extend(smn_tools)
     return all_tools
