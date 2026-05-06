@@ -38,9 +38,9 @@ TOOLS: list[ToolDefinition] = [
         params={
             "region": {"type": "string", "description": "Region"},
             "database_name": {"type": "string", "description": "DB engine: MySQL, PostgreSQL, SQLServer, MariaDB"},
-            "version_name": {"type": "string", "description": "Database version filter"},
+            "version_name": {"type": "string", "description": "Database version (e.g. 5.7, 8.0)"},
         },
-        required=["region", "database_name"],
+        required=["region", "database_name", "version_name"],
         build_command=lambda p: build_hcloud_command("RDS", "ListStorageTypes", p),
     ),
     ToolDefinition(
