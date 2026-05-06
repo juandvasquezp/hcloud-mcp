@@ -12,7 +12,7 @@ from mcp.server.stdio import stdio_server
 from mcp.types import TextContent, Tool
 
 from .config import ServerConfig, load_config
-from .safety import is_destructive_command
+from .safety import is_destructive_command, is_obs_command, is_obs_destructive_command
 from .executor import execute_command
 
 logger = logging.getLogger(__name__)
@@ -33,7 +33,32 @@ Navigate the CLI using --help to discover operations and parameters:
 The parameter format is always `--param=value` (equals sign required).
 JSON output is forced automatically (`--cli-output=json`).
 
-For destructive operations (Delete, Remove, Revoke, Detach, etc.), set confirm=true to execute. Without confirmation, the command runs in --dryrun mode first."""
+For destructive operations (Delete, Remove, Revoke, Detach, etc.), set confirm=true to execute. Without confirmation, the command runs in --dryrun mode first.
+
+OBS (Object Storage Service) uses obsutil with a different format:
+1. `obs help` — list all OBS commands
+2. `obs help <command>` — show help for a specific command (e.g., `obs help ls`)
+3. `obs <command> [args...] [options...]` — execute an OBS command
+4. Use `--cli-region=<region>` to specify the region (translated to the OBS endpoint automatically)
+5. OBS output is plain text (not JSON)
+6. For OBS destructive commands that support dry-run (cp, mv, sync), the command runs with -dryRun unless confirmed
+7. For OBS destructive commands without dry-run support (rm, abort, mb, chattri, bucketpolicy, lifecycle), you must set confirm=true to execute"""
+
+
+def _is_obs_help(command: str) -> bool:
+    if not is_obs_command(command):
+        return False
+    args = command.split()
+    found_obs = False
+    for arg in args:
+        if not found_obs:
+            if arg.lower() == "obs":
+                found_obs = True
+            continue
+        if arg.startswith("-"):
+            continue
+        return arg == "help"
+    return False
 
 
 class HCloudMCPServer:
@@ -46,7 +71,10 @@ class HCloudMCPServer:
                 "Huawei Cloud CLI MCP Server. "
                 "Use the hcloud_cli tool to interact with hcloud. "
                 "Start with `--help` to discover services, then drill down with `<Service> --help` "
-                "and `<Service> <Operation> --help` to find parameters before executing."
+                "and `<Service> <Operation> --help` to find parameters before executing. "
+                "For OBS (Object Storage Service), use `obs help` to list commands, "
+                "`obs help <command>` for command help, and `obs <command>` to execute. "
+                "Use `--cli-region=<region>` for OBS to specify the region."
             ),
         )
         self._register_handlers()
@@ -62,12 +90,12 @@ class HCloudMCPServer:
                     "properties": {
                         "command": {
                             "type": "string",
-                            "description": "hcloud CLI arguments (everything after 'hcloud'). Examples: '--help', 'IAM --help', 'IAM ListCustomPolicies --help', 'IAM ListCustomPolicies', 'IAM DeleteCustomPolicy --role_id=abc123'",
+                            "description": "hcloud CLI arguments (everything after 'hcloud'). Examples: '--help', 'IAM --help', 'IAM ListCustomPolicies --help', 'IAM ListCustomPolicies', 'IAM DeleteCustomPolicy --role_id=abc123', 'obs help', 'obs help ls', 'obs ls --cli-region=la-north-2', 'obs rm obs://bucket/key'",
                         },
                         "confirm": {
                             "type": "boolean",
                             "default": False,
-                            "description": "Set to true to execute destructive operations. If false (default), destructive commands run in --dryrun mode.",
+                            "description": "Set to true to execute destructive operations. If false (default), destructive commands run in --dryrun mode (or are refused for OBS commands without dry-run support).",
                         },
                     },
                     "required": ["command"],
@@ -85,24 +113,62 @@ class HCloudMCPServer:
             if not command:
                 return [TextContent(type="text", text="Error: command is required. Try '--help' to get started.")]
 
-            is_help = "--help" in command
-            is_dryrun_flag = "--dryrun" in command
+            is_help = "--help" in command or _is_obs_help(command)
+            obs_destructive, obs_supports_dryrun = is_obs_destructive_command(command)
 
             is_destructive = False
             if not is_help:
-                for pattern in DESTRUCTIVE_PATTERNS:
-                    if re.search(rf"\b{pattern}\b", command):
-                        is_destructive = True
-                        break
+                if is_obs_command(command):
+                    is_destructive = obs_destructive
+                else:
+                    for pattern in DESTRUCTIVE_PATTERNS:
+                        if re.search(rf"\b{pattern}\b", command):
+                            is_destructive = True
+                            break
 
             if is_help or not is_destructive:
                 stdout, stderr, returncode = execute_command(
                     command, self.config.execution
                 )
-                output = self._format_output(stdout, stderr, returncode)
-                if is_help:
+                output = self._format_output(stdout, stderr, returncode, is_obs=is_obs_command(command))
+                if is_help and not is_obs_command(command):
                     output = self._filter_help_versions(output)
                 return [TextContent(type="text", text=output)]
+
+            if is_obs_command(command):
+                if not obs_supports_dryrun:
+                    if not confirm:
+                        return [TextContent(type="text", text=(
+                            f"⚠️ REFUSED — this OBS command does not support dry-run.\n"
+                            f"This is a destructive operation. Set confirm=true to execute for real.\n"
+                            f"Command: {command}"
+                        ))]
+                    stdout, stderr, returncode = execute_command(
+                        command, self.config.execution
+                    )
+                    output = self._format_output(stdout, stderr, returncode, is_obs=True)
+                    return [TextContent(type="text", text=f"✅ Executed (confirmed destructive OBS operation):\n\n{output}")]
+
+                if not confirm:
+                    dryrun_command = command
+                    if "-dryRun" not in dryrun_command:
+                        dryrun_command = f"{dryrun_command} -dryRun"
+
+                    stdout, stderr, returncode = execute_command(
+                        dryrun_command, self.config.execution
+                    )
+                    output = self._format_output(stdout, stderr, returncode, is_obs=True)
+                    return [TextContent(type="text", text=(
+                        f"⚠️ DRY RUN — no changes made.\n"
+                        f"This is a destructive OBS operation. Set confirm=true to execute for real.\n\n"
+                        f"{output}"
+                    ))]
+
+                stdout, stderr, returncode = execute_command(
+                    command, self.config.execution
+                )
+                output = self._format_output(stdout, stderr, returncode, is_obs=True)
+                return [TextContent(type="text", text=f"✅ Executed (confirmed destructive OBS operation):\n\n{output}")]
 
             if is_destructive and not confirm:
                 dryrun_command = command
@@ -112,7 +178,7 @@ class HCloudMCPServer:
                 stdout, stderr, returncode = execute_command(
                     dryrun_command, self.config.execution
                 )
-                output = self._format_output(stdout, stderr, returncode)
+                output = self._format_output(stdout, stderr, returncode, is_obs=False)
                 return [TextContent(type="text", text=(
                     f"⚠️ DRY RUN — no changes made.\n"
                     f"This is a destructive operation. Set confirm=true to execute for real.\n\n"
@@ -122,32 +188,38 @@ class HCloudMCPServer:
             stdout, stderr, returncode = execute_command(
                 command, self.config.execution
             )
-            output = self._format_output(stdout, stderr, returncode)
+            output = self._format_output(stdout, stderr, returncode, is_obs=False)
             return [TextContent(type="text", text=f"✅ Executed (confirmed destructive operation):\n\n{output}")]
 
-    def _format_output(self, stdout: str, stderr: str, returncode: int) -> str:
+    def _format_output(self, stdout: str, stderr: str, returncode: int, is_obs: bool = False) -> str:
         parts = []
 
         if stdout.strip():
-            try:
-                data = json.loads(stdout.strip())
-                if isinstance(data, dict) and "error_code" in data:
-                    parts.append(f"Error: {data.get('error_msg', 'Unknown error')}")
-                    parts.append(f"Error code: {data.get('error_code')}")
-                else:
-                    parts.append(json.dumps(data, indent=2, ensure_ascii=False))
-            except json.JSONDecodeError:
+            if is_obs:
                 parts.append(stdout.strip())
+            else:
+                try:
+                    data = json.loads(stdout.strip())
+                    if isinstance(data, dict) and "error_code" in data:
+                        parts.append(f"Error: {data.get('error_msg', 'Unknown error')}")
+                        parts.append(f"Error code: {data.get('error_code')}")
+                    else:
+                        parts.append(json.dumps(data, indent=2, ensure_ascii=False))
+                except json.JSONDecodeError:
+                    parts.append(stdout.strip())
 
         if stderr.strip() and returncode != 0:
             error_text = stderr.strip()
-            try:
-                error_data = json.loads(error_text)
-                if isinstance(error_data, dict) and "error_code" in error_data:
-                    parts.append(f"Error: {error_data.get('error_msg', error_text)}")
-            except json.JSONDecodeError:
-                if "error" in error_text.lower() or "failed" in error_text.lower():
-                    parts.append(f"stderr: {error_text}")
+            if is_obs:
+                parts.append(f"stderr: {error_text}")
+            else:
+                try:
+                    error_data = json.loads(error_text)
+                    if isinstance(error_data, dict) and "error_code" in error_data:
+                        parts.append(f"Error: {error_data.get('error_msg', error_text)}")
+                except json.JSONDecodeError:
+                    if "error" in error_text.lower() or "failed" in error_text.lower():
+                        parts.append(f"stderr: {error_text}")
 
         if not parts:
             if returncode == 0:

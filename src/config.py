@@ -9,6 +9,7 @@ class ExecutionConfig:
     timeout_seconds: int = 30
     cli_output: str = "json"
     hcloud_binary: str = "hcloud"
+    obs_endpoint_template: str = "https://obs.{region}.myhuaweicloud.com"
 
 
 @dataclass
