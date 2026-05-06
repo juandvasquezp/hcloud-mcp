@@ -6,7 +6,7 @@ from typing import Optional
 
 @dataclass
 class ExecutionConfig:
-    timeout_seconds: int = 30
+    timeout_seconds: int = 120
     cli_output: str = "json"
     hcloud_binary: str = "hcloud"
     obs_endpoint_template: str = "https://obs.{region}.myhuaweicloud.com"

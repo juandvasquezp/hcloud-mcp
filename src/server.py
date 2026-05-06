@@ -14,6 +14,7 @@ from mcp.types import TextContent, Tool
 from .config import ServerConfig, load_config
 from .safety import is_destructive_command, is_obs_command, is_obs_destructive_command
 from .executor import execute_command
+from .tools.registry import ToolDefinition, collect_all_tools
 
 logger = logging.getLogger(__name__)
 
@@ -22,7 +23,7 @@ DESTRUCTIVE_PATTERNS = [
     "Disassociate", "Cancel", "Force",
 ]
 
-TOOL_DESCRIPTION = """Huawei Cloud CLI (hcloud) terminal interface.
+CLI_TOOL_DESCRIPTION = """Huawei Cloud CLI (hcloud) terminal interface.
 
 Navigate the CLI using --help to discover operations and parameters:
 1. `--help` — list all available services
@@ -64,17 +65,19 @@ def _is_obs_help(command: str) -> bool:
 class HCloudMCPServer:
     def __init__(self, config: ServerConfig):
         self.config = config
+        self.structured_tools = collect_all_tools()
+        self.tool_map: dict[str, ToolDefinition] = {t.name: t for t in self.structured_tools}
+
         self.server = Server(
             name="hcloud-mcp-server",
-            version="0.2.0",
+            version="0.3.0",
             instructions=(
                 "Huawei Cloud CLI MCP Server. "
-                "Use the hcloud_cli tool to interact with hcloud. "
-                "Start with `--help` to discover services, then drill down with `<Service> --help` "
-                "and `<Service> <Operation> --help` to find parameters before executing. "
-                "For OBS (Object Storage Service), use `obs help` to list commands, "
-                "`obs help <command>` for command help, and `obs <command>` to execute. "
-                "Use `--cli-region=<region>` for OBS to specify the region."
+                "Use structured tools (hcloud_list_servers, hcloud_list_vpcs, hcloud_obs_ls, etc.) "
+                "for common operations with typed parameters. "
+                "Use the hcloud_cli tool for any operation not covered by structured tools or unexpected bugs with common tools. "
+                "For OBS, use hcloud_obs_ls, hcloud_obs_cp, hcloud_obs_rm, etc. "
+                "or the generic hcloud_cli with `obs help` to discover commands."
             ),
         )
         self._register_handlers()
@@ -82,9 +85,10 @@ class HCloudMCPServer:
     def _register_handlers(self):
         @self.server.list_tools()
         async def list_tools() -> list[Tool]:
-            return [Tool(
+            tools = [t.to_mcp_tool() for t in self.structured_tools]
+            tools.append(Tool(
                 name="hcloud_cli",
-                description=TOOL_DESCRIPTION,
+                description=CLI_TOOL_DESCRIPTION,
                 inputSchema={
                     "type": "object",
                     "properties": {
@@ -100,96 +104,141 @@ class HCloudMCPServer:
                     },
                     "required": ["command"],
                 },
-            )]
+            ))
+            return tools
 
         @self.server.call_tool()
         async def call_tool(name: str, arguments: dict[str, Any]) -> list[TextContent]:
-            if name != "hcloud_cli":
-                return [TextContent(type="text", text=f"Unknown tool: {name}")]
+            if name == "hcloud_cli":
+                return await self._handle_cli_tool(arguments)
+            if name in self.tool_map:
+                return await self._handle_structured_tool(name, arguments)
+            return [TextContent(type="text", text=f"Unknown tool: {name}")]
 
-            command = arguments.get("command", "").strip()
-            confirm = arguments.get("confirm", False)
+    async def _handle_structured_tool(self, name: str, arguments: dict[str, Any]) -> list[TextContent]:
+        tool_def = self.tool_map[name]
+        confirm = arguments.get("confirm", False)
+        build_args = {k: v for k, v in arguments.items() if k != "confirm"}
+        command = tool_def.build(build_args)
 
-            if not command:
-                return [TextContent(type="text", text="Error: command is required. Try '--help' to get started.")]
-
-            is_help = "--help" in command or _is_obs_help(command)
-            obs_destructive, obs_supports_dryrun = is_obs_destructive_command(command)
-
-            is_destructive = False
-            if not is_help:
-                if is_obs_command(command):
-                    is_destructive = obs_destructive
-                else:
-                    for pattern in DESTRUCTIVE_PATTERNS:
-                        if re.search(rf"\b{pattern}\b", command):
-                            is_destructive = True
-                            break
-
-            if is_help or not is_destructive:
-                stdout, stderr, returncode = execute_command(
-                    command, self.config.execution
-                )
-                output = self._format_output(stdout, stderr, returncode, is_obs=is_obs_command(command))
-                if is_help and not is_obs_command(command):
-                    output = self._filter_help_versions(output)
-                return [TextContent(type="text", text=output)]
-
-            if is_obs_command(command):
-                if not obs_supports_dryrun:
-                    if not confirm:
-                        return [TextContent(type="text", text=(
-                            f"⚠️ REFUSED — this OBS command does not support dry-run.\n"
-                            f"This is a destructive operation. Set confirm=true to execute for real.\n"
-                            f"Command: {command}"
-                        ))]
-                    stdout, stderr, returncode = execute_command(
-                        command, self.config.execution
-                    )
-                    output = self._format_output(stdout, stderr, returncode, is_obs=True)
-                    return [TextContent(type="text", text=f"✅ Executed (confirmed destructive OBS operation):\n\n{output}")]
-
-                if not confirm:
-                    dryrun_command = command
-                    if "-dryRun" not in dryrun_command:
-                        dryrun_command = f"{dryrun_command} -dryRun"
-
-                    stdout, stderr, returncode = execute_command(
-                        dryrun_command, self.config.execution
-                    )
-                    output = self._format_output(stdout, stderr, returncode, is_obs=True)
-                    return [TextContent(type="text", text=(
-                        f"⚠️ DRY RUN — no changes made.\n"
-                        f"This is a destructive OBS operation. Set confirm=true to execute for real.\n\n"
-                        f"{output}"
-                    ))]
-
+        if tool_def.is_obs:
+            if not tool_def.is_destructive:
                 stdout, stderr, returncode = execute_command(
                     command, self.config.execution
                 )
                 output = self._format_output(stdout, stderr, returncode, is_obs=True)
-                return [TextContent(type="text", text=f"✅ Executed (confirmed destructive OBS operation):\n\n{output}")]
+                return [TextContent(type="text", text=output)]
+            return self._execute_obs_command(command, confirm, tool_def.obs_supports_dryrun)
 
-            if is_destructive and not confirm:
-                dryrun_command = command
-                if "--dryrun" not in dryrun_command:
-                    dryrun_command = f"{dryrun_command} --dryrun"
+        if tool_def.is_destructive and not confirm:
+            dryrun_command = command
+            if "--dryrun" not in dryrun_command:
+                dryrun_command = f"{dryrun_command} --dryrun"
+            stdout, stderr, returncode = execute_command(
+                dryrun_command, self.config.execution
+            )
+            output = self._format_output(stdout, stderr, returncode, is_obs=False)
+            return [TextContent(type="text", text=(
+                f"⚠️ DRY RUN — no changes made.\n"
+                f"This is a destructive operation. Set confirm=true to execute for real.\n\n"
+                f"{output}"
+            ))]
 
-                stdout, stderr, returncode = execute_command(
-                    dryrun_command, self.config.execution
-                )
-                output = self._format_output(stdout, stderr, returncode, is_obs=False)
-                return [TextContent(type="text", text=(
-                    f"⚠️ DRY RUN — no changes made.\n"
-                    f"This is a destructive operation. Set confirm=true to execute for real.\n\n"
-                    f"{output}"
-                ))]
+        stdout, stderr, returncode = execute_command(
+            command, self.config.execution
+        )
+        output = self._format_output(stdout, stderr, returncode, is_obs=False)
+        if tool_def.is_destructive:
+            output = f"✅ Executed (confirmed destructive operation):\n\n{output}"
+        return [TextContent(type="text", text=output)]
 
+    async def _handle_cli_tool(self, arguments: dict[str, Any]) -> list[TextContent]:
+        command = arguments.get("command", "").strip()
+        confirm = arguments.get("confirm", False)
+
+        if not command:
+            return [TextContent(type="text", text="Error: command is required. Try '--help' to get started.")]
+
+        is_help = "--help" in command or _is_obs_help(command)
+        obs_destructive, obs_supports_dryrun = is_obs_destructive_command(command)
+
+        is_destructive = False
+        if not is_help:
+            if is_obs_command(command):
+                is_destructive = obs_destructive
+            else:
+                for pattern in DESTRUCTIVE_PATTERNS:
+                    if re.search(rf"\b{pattern}\b", command):
+                        is_destructive = True
+                        break
+
+        if is_help or not is_destructive:
             stdout, stderr, returncode = execute_command(
                 command, self.config.execution
             )
+            output = self._format_output(stdout, stderr, returncode, is_obs=is_obs_command(command))
+            if is_help and not is_obs_command(command):
+                output = self._filter_help_versions(output)
+            return [TextContent(type="text", text=output)]
+
+        if is_obs_command(command):
+            return self._execute_obs_command(command, confirm, obs_supports_dryrun)
+
+        if is_destructive and not confirm:
+            dryrun_command = command
+            if "--dryrun" not in dryrun_command:
+                dryrun_command = f"{dryrun_command} --dryrun"
+
+            stdout, stderr, returncode = execute_command(
+                dryrun_command, self.config.execution
+            )
             output = self._format_output(stdout, stderr, returncode, is_obs=False)
-            return [TextContent(type="text", text=f"✅ Executed (confirmed destructive operation):\n\n{output}")]
+            return [TextContent(type="text", text=(
+                f"⚠️ DRY RUN — no changes made.\n"
+                f"This is a destructive operation. Set confirm=true to execute for real.\n\n"
+                f"{output}"
+            ))]
+
+        stdout, stderr, returncode = execute_command(
+            command, self.config.execution
+        )
+        output = self._format_output(stdout, stderr, returncode, is_obs=False)
+        return [TextContent(type="text", text=f"✅ Executed (confirmed destructive operation):\n\n{output}")]
+
+    def _execute_obs_command(self, command: str, confirm: bool, supports_dryrun: bool) -> list[TextContent]:
+        if not supports_dryrun:
+            if not confirm:
+                return [TextContent(type="text", text=(
+                    f"⚠️ REFUSED — this OBS command does not support dry-run.\n"
+                    f"This is a destructive operation. Set confirm=true to execute for real.\n"
+                    f"Command: {command}"
+                ))]
+            stdout, stderr, returncode = execute_command(
+                command, self.config.execution
+            )
+            output = self._format_output(stdout, stderr, returncode, is_obs=True)
+            return [TextContent(type="text", text=f"✅ Executed (confirmed destructive OBS operation):\n\n{output}")]
+
+        if not confirm:
+            dryrun_command = command
+            if "-dryRun" not in dryrun_command:
+                dryrun_command = f"{dryrun_command} -dryRun"
+
+            stdout, stderr, returncode = execute_command(
+                dryrun_command, self.config.execution
+            )
+            output = self._format_output(stdout, stderr, returncode, is_obs=True)
+            return [TextContent(type="text", text=(
+                f"⚠️ DRY RUN — no changes made.\n"
+                f"This is a destructive OBS operation. Set confirm=true to execute for real.\n\n"
+                f"{output}"
+            ))]
+
+        stdout, stderr, returncode = execute_command(
+            command, self.config.execution
+        )
+        output = self._format_output(stdout, stderr, returncode, is_obs=True)
+        return [TextContent(type="text", text=f"✅ Executed (confirmed destructive OBS operation):\n\n{output}")]
 
     def _format_output(self, stdout: str, stderr: str, returncode: int, is_obs: bool = False) -> str:
         parts = []

@@ -8,7 +8,7 @@ from src.config import load_config, ServerConfig, ExecutionConfig
 
 def test_default_config():
     cfg = load_config()
-    assert cfg.execution.timeout_seconds == 30
+    assert cfg.execution.timeout_seconds == 120
     assert cfg.execution.cli_output == "json"
     assert cfg.execution.hcloud_binary == "hcloud"
 
