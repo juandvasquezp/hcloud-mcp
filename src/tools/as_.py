@@ -29,7 +29,7 @@ TOOLS: list[ToolDefinition] = [
             "limit": {"type": "integer", "description": "Max results"},
         },
         required=["region"],
-        build_command=lambda p: build_hcloud_command("AS", "ListScalingConfigurations", p),
+        build_command=lambda p: build_hcloud_command("AS", "ListScalingConfigs", p),
     ),
     ToolDefinition(
         name="hcloud_show_scaling_config",
@@ -39,17 +39,17 @@ TOOLS: list[ToolDefinition] = [
             "scaling_configuration_id": {"type": "string", "description": "Scaling configuration ID"},
         },
         required=["region", "scaling_configuration_id"],
-        build_command=lambda p: build_hcloud_command("AS", "ShowScalingConfiguration", p),
+        build_command=lambda p: build_hcloud_command("AS", "ShowScalingConfig", p),
     ),
     ToolDefinition(
         name="hcloud_list_scaling_policies",
         description="List AS (Auto Scaling) policies",
         params={
             "region": {"type": "string", "description": "Region"},
-            "scaling_group_id": {"type": "string", "description": "Filter by scaling group ID"},
+            "scaling_group_id": {"type": "string", "description": "Scaling group ID (required)"},
             "limit": {"type": "integer", "description": "Max results"},
         },
-        required=["region"],
+        required=["region", "scaling_group_id"],
         build_command=lambda p: build_hcloud_command("AS", "ListScalingPolicies", p),
     ),
     ToolDefinition(
@@ -67,9 +67,9 @@ TOOLS: list[ToolDefinition] = [
         description="List instances currently in AS groups",
         params={
             "region": {"type": "string", "description": "Region"},
-            "scaling_group_id": {"type": "string", "description": "Filter by scaling group ID"},
+            "scaling_group_id": {"type": "string", "description": "Scaling group ID (required)"},
         },
-        required=["region"],
+        required=["region", "scaling_group_id"],
         build_command=lambda p: build_hcloud_command("AS", "ListScalingInstances", p),
     ),
 ]

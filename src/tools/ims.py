@@ -28,7 +28,7 @@ TOOLS: list[ToolDefinition] = [
             "image_id": {"type": "string", "description": "Image ID"},
         },
         required=["region", "image_id"],
-        build_command=lambda p: build_hcloud_command("IMS", "ShowImage", p),
+        build_command=lambda p: build_hcloud_command("IMS", "GlanceShowImage", p),
     ),
     ToolDefinition(
         name="hcloud_list_os_versions",

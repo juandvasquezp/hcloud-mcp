@@ -72,7 +72,9 @@ TOOLS: list[ToolDefinition] = [
             "limit": {"type": "integer", "description": "Max results"},
         },
         required=["region"],
-        build_command=lambda p: build_hcloud_command("VPC", "ListSecurityGroupRules/v3", p),
+        build_command=lambda p: build_hcloud_command("VPC", "ListSecurityGroupRules/v3", p, param_mapping={
+            "security_group_id": "--security_group_id.1",
+        }),
     ),
     ToolDefinition(
         name="hcloud_list_route_tables",

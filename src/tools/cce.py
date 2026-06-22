@@ -6,7 +6,7 @@ TOOLS: list[ToolDefinition] = [
         description="List CCE (Kubernetes) clusters",
         params={
             "region": {"type": "string", "description": "Region"},
-            "limit": {"type": "integer", "description": "Max results"},
+            "status": {"type": "string", "description": "Cluster status filter (Available, Unavailable, Creating, Deleting, etc.)"},
         },
         required=["region"],
         build_command=lambda p: build_hcloud_command("CCE", "ListClusters", p),

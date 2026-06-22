@@ -13,12 +13,12 @@ TOOLS: list[ToolDefinition] = [
     ),
     ToolDefinition(
         name="hcloud_list_kms_key_detail",
-        description="List KMS keys with full detail (state, creation date, etc.)",
+        description="Get details of a specific KMS key (state, creation date, etc.)",
         params={
             "region": {"type": "string", "description": "Region"},
-            "limit": {"type": "integer", "description": "Max results"},
+            "key_id": {"type": "string", "description": "KMS key ID"},
         },
-        required=["region"],
+        required=["region", "key_id"],
         build_command=lambda p: build_hcloud_command("KMS", "ListKeyDetail", p),
     ),
 ]

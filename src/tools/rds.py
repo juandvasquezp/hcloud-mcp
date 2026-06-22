@@ -12,16 +12,6 @@ TOOLS: list[ToolDefinition] = [
         build_command=lambda p: build_hcloud_command("RDS", "ListInstances", p),
     ),
     ToolDefinition(
-        name="hcloud_show_rds_instance",
-        description="Get details of a specific RDS instance",
-        params={
-            "region": {"type": "string", "description": "Region"},
-            "instance_id": {"type": "string", "description": "RDS instance ID"},
-        },
-        required=["region", "instance_id"],
-        build_command=lambda p: build_hcloud_command("RDS", "ShowInstance", p),
-    ),
-    ToolDefinition(
         name="hcloud_list_rds_flavors",
         description="List RDS instance flavor/spec options",
         params={
@@ -58,10 +48,10 @@ TOOLS: list[ToolDefinition] = [
         description="List RDS backups",
         params={
             "region": {"type": "string", "description": "Region"},
-            "instance_id": {"type": "string", "description": "Filter by instance ID"},
+            "instance_id": {"type": "string", "description": "RDS instance ID (required)"},
             "limit": {"type": "integer", "description": "Max results"},
         },
-        required=["region"],
+        required=["region", "instance_id"],
         build_command=lambda p: build_hcloud_command("RDS", "ListBackups", p),
     ),
 ]

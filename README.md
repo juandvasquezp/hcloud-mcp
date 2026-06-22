@@ -2,6 +2,13 @@
 
 An MCP (Model Context Protocol) server that exposes the Huawei Cloud CLI (`hcloud`) as a single tool that AI assistants can navigate interactively — just like a human would.
 
+## Usage Options
+- MCP server: It maps the main hcloud functions as MCP functions and instructs for the use of --help in order to get the other functions, it uses hcloud cli in the background and as such, hcloud cli must be set up beforehand with `hcloud configure init` and configure obs as well. It works faster than the CLI + Skill vertion
+- CLI + Skill: As stated by [Microsoft](https://github.com/microsoft/playwright-cli): Modern coding agents increasingly favor CLI–based workflows exposed as SKILLs over MCP because CLI invocations are more token-efficient: they avoid loading large tool schemas and verbose accessibility trees into the model context, allowing agents to act through concise, purpose-built commands.
+
+It is recommended to uses the CLI + Skill option, you'll only need to copy the `skills` folder to your tool's skills folder.
+`.opencode/skills` or `.claude/skills`
+
 ## How It Works
 
 The server registers **one tool**: `hcloud_cli`. The AI navigates hcloud using `--help` at each level:
